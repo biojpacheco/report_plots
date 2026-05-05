@@ -1,0 +1,307 @@
+# ==============================================================================
+# SCRIPT DE R - ANÁLISIS VISUAL DE BIODIVERSIDAD (SAN MARTÍN)
+# ==============================================================================
+
+# 1. Cargar librerías necesarias
+if(!require(tidyverse)) install.packages("tidyverse")
+library(tidyverse)
+library(forcats)
+
+# 2. Cargar los datos
+# Asegúrate de que el archivo esté en tu directorio de trabajo (Working Directory)
+# Data cuenta con las columnas:
+# Lugar / Clase /	Orden	/ Familia	/ Especie	/ Tipo de detección	/ Estado conservación /	UICN / CITES / Endemismo (Ver data referencia)
+
+df <- read_csv2("summary_sanmartin.csv")
+
+# Definir un tema minimalista base con guías delimitadas
+# TEMA 1: Para gráficos generales (g1 y g3) - Solo ejes externos, sin líneas internas
+tema_ejes_externos <- theme_classic() +
+  theme(
+    panel.grid.major.y = element_line(color = "gray85", linewidth = 0.5),
+    plot.title = element_text(face = "bold", hjust = 0.5, size = 14),
+    axis.title = element_text(face = "bold", size = 11)
+  )
+
+# TEMA 2: Para gráficos apilados y horizontales - Solo guías verticales + ejes externos
+tema_guias_verticales <- theme_minimal() +
+  theme(
+    # Al usar coord_flip(), el eje Y es el cuantitativo y sus guías se ven verticales
+    panel.grid.major.y = element_blank(),# Quitamos las guías vert
+    panel.grid.major.x =  element_line(color = "gray85", linewidth = 0.5),  
+    panel.grid.minor = element_blank(),
+    plot.title = element_text(face = "bold", hjust = 0.5, size = 14),
+    axis.title = element_text(face = "bold", size = 11),
+    axis.line = element_line(color = "black") # Agrega las líneas sólidas de los ejes externos
+  )
+# ==============================================================================
+# 1) GRÁFICO GENERAL: Total de registros por Clase
+# ==============================================================================
+df_1 <- df %>%
+  count(Clase, name = "Registros") %>%
+  arrange(desc(Registros)) %>%
+  mutate(Clase = fct_reorder(Clase, desc(Registros)))
+
+g1 <- ggplot(df_1, aes(x = Clase, y = Registros)) +
+  geom_col(fill = "#0070C0") +
+  geom_text(aes(label = Registros), vjust = -0.5, size = 4) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.1))) + # Ajuste desde cero
+  labs(title = "Total de Registros por Clase", x = "Clase", y = "N° de Registros") +
+  tema_ejes_externos +
+  theme(legend.position = "none")
+
+print(g1)
+
+# ==============================================================================
+# 2) BARRAS APILADAS HORIZONTALES: Registros por Lugar y Clase
+# ==============================================================================
+df_2 <- df %>%
+  count(Lugar, Clase, name = "Registros") %>%
+  group_by(Lugar) %>%
+  mutate(Total_Lugar = sum(Registros)) %>%
+  ungroup() %>%
+  mutate(Lugar = fct_reorder(Lugar, Total_Lugar))
+
+g2 <- ggplot(df_2, aes(x = Lugar, y = Registros, fill = Clase)) +
+  geom_col(position = "stack") +
+  geom_text(aes(label = Registros), position = position_stack(vjust = 0.5), size = 3.5, color = "white", fontface = "bold") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05))) + # Ajuste desde cero
+  coord_flip() +
+  labs(title = "Registros por Localidad y Clase", x = "Localidad", y = "N° de Registros") +
+  tema_guias_verticales
+
+print(g2)
+# ==============================================================================
+# 3) GRÁFICO GENERAL: N° de especies únicas por Clase
+# ==============================================================================
+df_3 <- df %>%
+  distinct(Clase, Especie) %>%
+  count(Clase, name = "Especies") %>%
+  arrange(desc(Especies)) %>%
+  mutate(Clase = fct_reorder(Clase, desc(Especies)))
+
+g3 <- ggplot(df_3, aes(x = Clase, y = Especies)) +
+  geom_col(fill = "forestgreen") +
+  geom_text(aes(label = Especies), vjust = -0.5, size = 4) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.1))) + # Ajuste desde cero
+  labs(title = "Total de Especies por Clase", x = "Clase", y = "N° de Especies") +
+  tema_ejes_externos +
+  theme(legend.position = "none")
+
+print(g3)
+# ==============================================================================
+# 4) BARRAS APILADAS HORIZONTALES: Especies únicas por Lugar y Clase
+# ==============================================================================
+df_4 <- df %>%
+  distinct(Lugar, Clase, Especie) %>%
+  count(Lugar, Clase, name = "Especies") %>%
+  group_by(Lugar) %>%
+  mutate(Total_Lugar = sum(Especies)) %>%
+  ungroup() %>%
+  mutate(Lugar = fct_reorder(Lugar, Total_Lugar))
+
+g4 <- ggplot(df_4, aes(x = Lugar, y = Especies, fill = Clase)) +
+  geom_col(position = "stack") +
+  geom_text(aes(label = Especies), position = position_stack(vjust = 0.5), size = 3.5, color = "white", fontface = "bold") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05))) + # Ajuste desde cero
+  coord_flip() +
+  labs(title = "Especies por Localidad y Clase", x = "Localidad", y = "N° de Especies") +
+  tema_guias_verticales
+
+print(g4)
+
+# ==============================================================================
+# 5) GRÁFICOS INDIVIDUALES POR LOCALIDAD (Orden y Familia)
+# ==============================================================================
+# Para evitar imprimir ~72 gráficos de golpe, se crearán y guardarán en una carpeta
+dir.create("Graficos_Individuales", showWarnings = FALSE)
+
+localidades <- unique(df$Lugar)
+grupos <- list(
+  Aves = "Aves",
+  Mammalia = "Mammalia",
+  Herpetofauna = c("Amphibia", "Reptilia")
+)
+
+plot_taxo <- function(data, loc, taxon_name, nivel_taxo, title_prefix) {
+  d <- data %>%
+    filter(Lugar == loc, Clase %in% taxon_name) %>%
+    distinct(Especie, .keep_all = TRUE) %>%
+    count(!!sym(nivel_taxo), name = "Especies") %>%
+    filter(!is.na(!!sym(nivel_taxo))) %>%
+    mutate(!!sym(nivel_taxo) := fct_reorder(!!sym(nivel_taxo), Especies))
+  
+  if(nrow(d) == 0) return(NULL) 
+  
+  ggplot(d, aes(x = !!sym(nivel_taxo), y = Especies)) +
+    geom_col(fill = "forestgreen") +
+    geom_text(aes(label = Especies), hjust = -0.2, size = 3) +
+    # AQUÍ ESTÁ EL CAMBIO: Forzamos números enteros en los quiebres (breaks)
+    scale_y_continuous(
+      expand = expansion(mult = c(0, 0.15)),
+      breaks = function(x) { b <- pretty(x); b[b %% 1 == 0] } 
+    ) + 
+    coord_flip() +
+    labs(title = paste(title_prefix, "-", loc), x = nivel_taxo, y = "N° de Especies") +
+    tema_guias_verticales
+}
+
+# El bucle for sigue exactamente igual
+for(loc in localidades) {
+  for(g_name in names(grupos)) {
+    for(nivel in c("Orden", "Familia")) {
+      p <- plot_taxo(df, loc, grupos[[g_name]], nivel, paste(g_name, "por", nivel))
+      if(!is.null(p)) {
+        nombre_archivo <- paste0("Graficos_Individuales/", loc, "_", g_name, "_", nivel, ".png")
+        ggsave(nombre_archivo, plot = p, width = 8, height = 6, bg = "white")
+      }
+    }
+  }
+}
+message("Los gráficos individuales (Punto 5) han sido guardados en la carpeta 'Graficos_Individuales'.")
+
+# ==============================================================================
+# 6) BARRAS APILADAS HORIZONTALES: Estado de Conservación
+# ==============================================================================
+# Definir niveles y colores (Rojo, Naranja intenso, Naranja claro, Amarillo, Gris)
+niveles_cons <- c("CR", "EN", "VU", "NT", "DD")
+colores_cons <- c("CR" = "red", "EN" = "#FF6E1D", "VU" = "#FFCC29", "NT" = "yellow", "DD" = "gray")
+
+df_6 <- df %>%
+  distinct(Lugar, Especie, `Estado conservación`) %>%
+  filter(!is.na(`Estado conservación`), `Estado conservación` %in% niveles_cons) %>%
+  count(Lugar, `Estado conservación`, name = "Especies") %>%
+  mutate(`Estado conservación` = factor(`Estado conservación`, levels = niveles_cons)) %>%
+  group_by(Lugar) %>% mutate(Total = sum(Especies)) %>% ungroup() %>%
+  mutate(Lugar = fct_reorder(Lugar, Total))
+
+g6 <- ggplot(df_6, aes(x = Lugar, y = Especies, fill = `Estado conservación`)) +
+  geom_col(position = position_stack(reverse = TRUE)) +
+  geom_text(aes(label = Especies, group = `Estado conservación`), 
+            position = position_stack(vjust = 0.5, reverse = TRUE), 
+            size = 3) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05))) + 
+  scale_fill_manual(values = colores_cons) +
+  coord_flip() +
+  labs(title = "Especies por Estado de Conservación", x = "Localidad", y = "N° de Especies", fill = "Estado de conservación") +
+  tema_guias_verticales
+
+print(g6)
+# ==============================================================================
+# 7) BARRAS APILADAS HORIZONTALES: UICN
+# ==============================================================================
+df_7 <- df %>%
+  distinct(Lugar, Especie, UICN) %>%
+  filter(!is.na(UICN), UICN %in% niveles_cons) %>%
+  count(Lugar, UICN, name = "Especies") %>%
+  mutate(UICN = factor(UICN, levels = niveles_cons)) %>%
+  group_by(Lugar) %>% mutate(Total = sum(Especies)) %>% ungroup() %>%
+  mutate(Lugar = fct_reorder(Lugar, Total))
+
+g7 <- ggplot(df_7, aes(x = Lugar, y = Especies, fill = UICN)) +
+  geom_col(position = position_stack(reverse = TRUE)) +
+  geom_text(aes(label = Especies, group = UICN), 
+            position = position_stack(vjust = 0.5, reverse = TRUE), 
+            size = 3)+
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05))) + 
+  scale_fill_manual(values = colores_cons) +
+  coord_flip() +
+  labs(title = "Especies por Categoría UICN", x = "Localidad", y = "N° de Especies") +
+  tema_guias_verticales
+
+print(g7)
+
+# ==============================================================================
+# 8) BARRAS APILADAS HORIZONTALES: CITES
+# ==============================================================================
+# Niveles: I, II, III.
+niveles_cites <- c("I", "II", "III")
+colores_cites <- c("I" = "red", "II" = "orange", "III" = "yellow")
+
+df_8 <- df %>%
+  distinct(Lugar, Especie, CITES) %>%
+  filter(!is.na(CITES), CITES %in% niveles_cites) %>%
+  count(Lugar, CITES, name = "Especies") %>%
+  mutate(CITES = factor(CITES, levels = niveles_cites)) %>%
+  group_by(Lugar) %>% mutate(Total = sum(Especies)) %>% ungroup() %>%
+  mutate(Lugar = fct_reorder(Lugar, Total))
+
+g8 <- ggplot(df_8, aes(x = Lugar, y = Especies, fill = CITES)) +
+  geom_col(position = position_stack(reverse = TRUE)) +
+  geom_text(aes(label = Especies, group = CITES), 
+            position = position_stack(vjust = 0.5, reverse = TRUE), 
+            size = 3)+
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05))) + 
+  scale_fill_manual(values = colores_cites) +
+  coord_flip() +
+  labs(title = "Especies por Categoría CITES", x = "Localidad", y = "N° de Especies") +
+  tema_guias_verticales
+
+print(g8)
+
+# ==============================================================================
+# 9) BARRAS APILADAS HORIZONTALES: Endemismo
+# ==============================================================================
+# Niveles: E-SM (Celeste), E (Celeste oscuro)
+niveles_end <- c("E-SM", "E")
+colores_end <- c("E-SM" = "skyblue", "E" = "steelblue")
+
+df_9 <- df %>%
+  distinct(Lugar, Especie, Endemismo) %>%
+  filter(!is.na(Endemismo), Endemismo %in% niveles_end) %>%
+  count(Lugar, Endemismo, name = "Especies") %>%
+  mutate(Endemismo = factor(Endemismo, levels = niveles_end)) %>%
+  group_by(Lugar) %>% mutate(Total = sum(Especies)) %>% ungroup() %>%
+  mutate(Lugar = fct_reorder(Lugar, Total))
+
+g9 <- ggplot(df_9, aes(x = Lugar, y = Especies, fill = Endemismo)) +
+  geom_col(position = position_stack(reverse = TRUE)) +
+  geom_text(aes(label = Especies, group = Endemismo), 
+            position = position_stack(vjust = 0.5, reverse = TRUE), 
+            size = 3, color = "white", fontface="bold") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05))) + 
+  scale_fill_manual(values = colores_end) +
+  coord_flip() +
+  labs(title = "Especies por Nivel de Endemismo", x = "Localidad", y = "N° de Especies") +
+  tema_guias_verticales
+
+print(g9)
+
+# ==============================================================================
+# 10) MATRICES PARA DENDROGRAMAS DE SIMILITUD DE JACCARD POR CLASE
+# ==============================================================================
+
+# 1. Instalar y cargar librería para exportar a Excel
+if(!require(writexl)) install.packages("writexl")
+library(writexl)
+
+# 2. Definir las clases que queremos extraer
+clases_export <- c("Aves", "Mammalia", "Amphibia", "Reptilia")
+
+# 3. Crear una lista vacía para almacenar la matriz de cada clase
+lista_matrices <- list()
+
+# 4. Bucle para procesar cada clase
+for (c_name in clases_export) {
+  
+  # Generar la matriz: Especies como filas, Lugares como columnas
+  matriz_pa <- df %>%
+    filter(Clase == c_name) %>%
+    # Filtramos para tener solo registros únicos por lugar y especie
+    distinct(Lugar, Especie) %>%
+    mutate(Presencia = 1) %>%
+    # Transformamos la tabla: las columnas serán los lugares
+    pivot_wider(names_from = Lugar, values_from = Presencia, values_fill = 0) %>%
+    # Ordenar alfabéticamente por nombre de especie para mayor orden
+    arrange(Especie)
+  
+  # Añadir la matriz a nuestra lista (el nombre del elemento será el nombre de la hoja en Excel)
+  if(nrow(matriz_pa) > 0) {
+    lista_matrices[[c_name]] <- matriz_pa
+  }
+}
+
+# 5. Exportar la lista completa a un único archivo Excel
+write_xlsx(lista_matrices, path = "Matrices_Comunidades_SanMartin.xlsx")
+
+message("¡Listo! El archivo 'Matrices_Comunidades_SanMartin.xlsx' ha sido creado en tu directorio de trabajo.")
